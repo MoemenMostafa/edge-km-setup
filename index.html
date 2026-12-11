@@ -133,6 +133,9 @@ async function readScreens() {
   } catch (e) { /* permission refused: this screen only */ }
   show();
 }
+// Already allowed on an earlier visit: show all the screens right away
+if (navigator.permissions) navigator.permissions.query({ name: 'window-management' })
+  .then(p => { if (p.state === 'granted') readScreens(); }).catch(() => {});
 
 $('go').onclick = async () => {
   $('go').disabled = true;
@@ -146,7 +149,21 @@ $('go').onclick = async () => {
       const dev = devs.find(d => /edge km/i.test(d.productName)) || devs[0];
       if (!dev) throw new DOMException('', 'NotFoundError');
       if (!dev.opened) await dev.open();
-      send = l => { const b = new Uint8Array(32); b.set(new TextEncoder().encode(l).slice(0, 32)); return dev.sendReport(0, b); };
+      // a feature report first (the Mac sent nothing for an output report), the output report if refused
+      let feature = true;
+      send = async l => {
+        const b = new Uint8Array(32); b.set(new TextEncoder().encode(l).slice(0, 32));
+        if (feature) {
+          try {
+            await dev.sendFeatureReport(0, b);
+            // read it back from the switch: proves it got there
+            const back = new Uint8Array((await dev.receiveFeatureReport(0)).buffer).slice(-32);
+            if (back.every((x, k) => x === b[k])) return;
+            throw new Error('the switch did not get "' + l + '"');
+          } catch (e) { if (/did not get/.test(e.message)) throw e; feature = false; }
+        }
+        return dev.sendReport(0, b);
+      };
       done = () => dev.close();
     } else {
       const filters = pc ? [{ name: NAMES[pc] }] : [{ namePrefix: 'Edge KM' }];
