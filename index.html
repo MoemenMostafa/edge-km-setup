@@ -97,7 +97,12 @@ function copyButton(text) {
   return b;
 }
 
-if (!navigator.bluetooth) {
+// Mac and Windows: through the keyboard link the PC already has (WebHID). macOS refuses Chrome a
+// second Bluetooth connection to a device it holds as a keyboard. Linux: Web Bluetooth, since its
+// HID devices need extra permissions for Chrome.
+const useHid = !!navigator.hid && !isLinux;
+
+if (!useHid && !navigator.bluetooth) {
   const u = $('unsupported');
   u.classList.remove('hide');
   $('ready').classList.add('hide');
@@ -111,7 +116,7 @@ if (!navigator.bluetooth) {
     $('cp').appendChild(copyButton(flag));
   } else {
     u.innerHTML = `<b>Open this page in Google Chrome or Microsoft Edge</b>
-      <p style="margin:.4rem 0 .6rem">This browser can't talk to Bluetooth devices. Copy the address and paste it into Chrome or Edge.</p>`;
+      <p style="margin:.4rem 0 .6rem">This browser can't talk to the switch. Copy the address and paste it into Chrome or Edge.</p>`;
     u.appendChild(copyButton(location.href));
   }
 }
@@ -134,18 +139,32 @@ $('go').onclick = async () => {
   try {
     // The device list first: Chrome opens it only right after a click.
     status('Pick <b>' + (pc ? NAMES[pc] : 'Edge KM') + '</b> in the list Chrome shows.');
-    const filters = pc ? [{ name: NAMES[pc] }] : [{ namePrefix: 'Edge KM' }];
-    const dev = await navigator.bluetooth.requestDevice({ filters, optionalServices: [SVC] });
+    let send, done, who = pc ? `PC ${pc}` : 'This PC';
+    if (useHid) {
+      // the switch's setup channel: vendor page 0xFF00, usage 1, one 32-byte output report
+      const devs = await navigator.hid.requestDevice({ filters: [{ usagePage: 0xFF00, usage: 1 }] });
+      const dev = devs.find(d => /edge km/i.test(d.productName)) || devs[0];
+      if (!dev) throw new DOMException('', 'NotFoundError');
+      if (!dev.opened) await dev.open();
+      send = l => { const b = new Uint8Array(32); b.set(new TextEncoder().encode(l).slice(0, 32)); return dev.sendReport(0, b); };
+      done = () => dev.close();
+    } else {
+      const filters = pc ? [{ name: NAMES[pc] }] : [{ namePrefix: 'Edge KM' }];
+      const dev = await navigator.bluetooth.requestDevice({ filters, optionalServices: [SVC] });
+      const chr = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
+      who = new TextDecoder().decode(await chr.readValue());      // "PC 1" / "PC 2"
+      send = l => chr.writeValueWithResponse(new TextEncoder().encode(l));
+      done = () => dev.gatt.disconnect();
+    }
     status('Reading the screens… allow <b>“Manage windows on all your displays”</b> if Chrome asks.');
     await readScreens();
     status('Sending…');
-    const chr = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
-    const who = new TextDecoder().decode(await chr.readValue());      // "PC 1" / "PC 2"
     const lines = [`os ${$('os').value}`];
     const sp = parseFloat($('speed').value);
     if ($('os').value === 'mac' && !isNaN(sp)) lines.push(`speed ${sp}`);
     lines.push(`screen ${desk.w}x${desk.h}`, `other ${$('other').value}`);
-    for (const l of lines) await chr.writeValueWithResponse(new TextEncoder().encode(l));
+    for (const l of lines) await send(l);
+    await done();
     $('who').textContent = who;
     status(`Done. ${who} is set up; you can close this page.`, 'ok');
   } catch (e) {
