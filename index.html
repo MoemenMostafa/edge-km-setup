@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge KM setup</title>
+<style>
+  :root { --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --bg: #fff; --card: #f5f5f7; --accent: #0a66d8; --ok: #1a7f37; --bad: #c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #f5f5f7; --muted: #a1a1a6; --line: #3a3a3c; --bg: #1c1c1e; --card: #2c2c2e; --accent: #4c9bff; --ok: #3fb950; --bad: #ff6b6b; }
+  }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); margin: 0; }
+  main { max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+  .lead { color: var(--muted); margin: 0 0 1.75rem; }
+  .card { background: var(--card); border-radius: 12px; padding: 1.25rem; margin-bottom: 1rem; }
+  .row { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; }
+  .row span:first-child { color: var(--muted); }
+  button.big { width: 100%; font: 600 1.05rem/1 inherit; padding: .95rem; border: 0; border-radius: 10px;
+               background: var(--accent); color: #fff; cursor: pointer; }
+  button.big:disabled { opacity: .55; cursor: default; }
+  button.small { font: inherit; font-size: .9rem; padding: .3rem .7rem; border-radius: 6px; border: 1px solid var(--line);
+                 background: var(--bg); color: var(--fg); cursor: pointer; }
+  #status { margin-top: 1rem; min-height: 1.5rem; }
+  .ok { color: var(--ok); font-weight: 600; }
+  .bad { color: var(--bad); font-weight: 600; }
+  ol { padding-left: 1.2rem; margin: .5rem 0 0; }
+  li { margin: .35rem 0; }
+  code { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: .05rem .35rem; font-size: .9em; word-break: break-all; }
+  details { margin-top: 1rem; color: var(--muted); font-size: .92rem; }
+  details input, details select { font: inherit; }
+  .hide { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Set up this PC</h1>
+  <p class="lead">The switch learns this PC's screens and system, so the pointer moves and crosses to the other PC just right.</p>
+
+  <!-- shown when this browser can't talk to the switch -->
+  <div id="unsupported" class="card hide"></div>
+
+  <div id="ready" class="card">
+    <div class="row"><span>This PC</span><span id="who">–</span></div>
+    <div class="row"><span>System</span><span id="osname">–</span></div>
+    <div class="row"><span>Screens</span><span id="desk">–</span></div>
+    <div class="row"><span>Other PC</span><span id="side">–</span></div>
+    <p style="margin:1rem 0 0"><button id="go" class="big">Set up</button></p>
+    <div id="status" aria-live="polite"></div>
+    <details>
+      <summary>Change details</summary>
+      <p><label>System <select id="os"><option value="linux">Linux</option><option value="mac">macOS</option><option value="win">Windows</option></select></label></p>
+      <p><label>Other PC's screen is to my <select id="other"><option value="right">right</option><option value="left">left</option></select></label></p>
+      <p id="macrow"><label>Mac tracking speed <input id="speed" size="7" placeholder="keep"></label><br>
+        To match this Mac exactly, run <code>defaults read -g com.apple.mouse.scaling</code> in Terminal and enter the number.</p>
+    </details>
+  </div>
+</main>
+
+<script>
+const SVC = 'e7d4b0a0-5f1e-4c3a-9b6d-0b1e5e7a5e01';
+const CHR = 'e7d4b0a0-5f1e-4c3a-9b6d-0b1e5e7a5e02';
+const NAMES = { 1: 'Edge KM A', 2: 'Edge KM B' };     // the switch's Bluetooth name for each PC
+const OS_NAMES = { linux: 'Linux', mac: 'macOS', win: 'Windows' };
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const pc = q.get('pc') === '1' || q.get('pc') === '2' ? +q.get('pc') : 0;
+
+// What this browser is
+const ua = navigator.userAgent;
+const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+const isLinux = /linux/i.test(plat) && !/android/i.test(ua);
+const isChromium = !!(navigator.userAgentData && navigator.userAgentData.brands &&
+  navigator.userAgentData.brands.some(b => /chrom|edge/i.test(b.brand)));
+const guessOs = /mac/i.test(plat) ? 'mac' : /win/i.test(plat) ? 'win' : 'linux';
+
+// Filled in from the address the switch typed (Right Ctrl + S); a guess otherwise
+$('os').value = OS_NAMES[q.get('os')] ? q.get('os') : guessOs;
+$('other').value = q.get('other') === 'left' ? 'left' : 'right';
+let desk = { w: screen.width, h: screen.height, n: 1 };
+
+function show() {
+  $('who').textContent = pc ? `PC ${pc}` : 'chosen when you connect';
+  $('osname').textContent = OS_NAMES[$('os').value];
+  $('desk').textContent = `${desk.w} × ${desk.h}` + (desk.n > 1 ? ` (${desk.n} screens)` : '');
+  $('side').textContent = `to the ${$('other').value}`;
+  $('macrow').classList.toggle('hide', $('os').value !== 'mac');
+}
+$('os').onchange = $('other').onchange = show;
+show();
+
+function copyButton(text) {
+  const b = document.createElement('button');
+  b.className = 'small'; b.textContent = 'Copy';
+  b.onclick = () => navigator.clipboard.writeText(text).then(() => { b.textContent = 'Copied'; });
+  return b;
+}
+
+if (!navigator.bluetooth) {
+  const u = $('unsupported');
+  u.classList.remove('hide');
+  $('ready').classList.add('hide');
+  if (isChromium && isLinux) {
+    const flag = 'chrome://flags/#enable-experimental-web-platform-features';
+    u.innerHTML = `<b>One-time step on Linux</b>
+      <p style="margin:.4rem 0 0">Chrome on Linux keeps Bluetooth for web pages switched off until you turn it on:</p>
+      <ol><li>Copy this into the address bar: <code>${flag}</code> <span id="cp"></span></li>
+      <li>Set <b>Experimental Web Platform features</b> to <b>Enabled</b>.</li>
+      <li>Click <b>Relaunch</b>, then come back to this page.</li></ol>`;
+    $('cp').appendChild(copyButton(flag));
+  } else {
+    u.innerHTML = `<b>Open this page in Google Chrome or Microsoft Edge</b>
+      <p style="margin:.4rem 0 .6rem">This browser can't talk to Bluetooth devices. Copy the address and paste it into Chrome or Edge.</p>`;
+    u.appendChild(copyButton(location.href));
+  }
+}
+
+function status(html, cls) { $('status').innerHTML = cls ? `<span class="${cls}">${html}</span>` : html; }
+
+async function readScreens() {
+  if (!window.getScreenDetails) return;
+  try {
+    const s = (await window.getScreenDetails()).screens;
+    const l = Math.min(...s.map(x => x.left)), t = Math.min(...s.map(x => x.top));
+    const r = Math.max(...s.map(x => x.left + x.width)), b = Math.max(...s.map(x => x.top + x.height));
+    desk = { w: Math.round(r - l), h: Math.round(b - t), n: s.length };
+  } catch (e) { /* permission refused: this screen only */ }
+  show();
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    // The device list first: Chrome opens it only right after a click.
+    status('Pick <b>' + (pc ? NAMES[pc] : 'Edge KM') + '</b> in the list Chrome shows.');
+    const filters = pc ? [{ name: NAMES[pc] }] : [{ namePrefix: 'Edge KM' }];
+    const dev = await navigator.bluetooth.requestDevice({ filters, optionalServices: [SVC] });
+    status('Reading the screens… allow <b>“Manage windows on all your displays”</b> if Chrome asks.');
+    await readScreens();
+    status('Sending…');
+    const chr = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
+    const who = new TextDecoder().decode(await chr.readValue());      // "PC 1" / "PC 2"
+    const lines = [`os ${$('os').value}`];
+    const sp = parseFloat($('speed').value);
+    if ($('os').value === 'mac' && !isNaN(sp)) lines.push(`speed ${sp}`);
+    lines.push(`screen ${desk.w}x${desk.h}`, `other ${$('other').value}`);
+    for (const l of lines) await chr.writeValueWithResponse(new TextEncoder().encode(l));
+    $('who').textContent = who;
+    status(`Done. ${who} is set up; you can close this page.`, 'ok');
+  } catch (e) {
+    if (e.name === 'NotFoundError') status('No device picked. Press <b>Set up</b> to try again.');
+    else status(`That didn't work: ${e.message}. Press <b>Set up</b> to try again.`, 'bad');
+  } finally {
+    $('go').disabled = false;
+  }
+};
+</script>
+</body>
+</html>
