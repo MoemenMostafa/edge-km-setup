@@ -50,6 +50,7 @@
     <div id="status" aria-live="polite"></div>
     <details>
       <summary>Change details</summary>
+      <p><label>This is <select id="pcsel"><option value="1">PC 1</option><option value="2">PC 2</option></select></label></p>
       <p><label>System <select id="os"><option value="linux">Linux</option><option value="mac">macOS</option><option value="win">Windows</option></select></label></p>
       <p><label>Other PC's screen is to my <select id="other"><option value="right">right</option><option value="left">left</option></select></label></p>
       <p id="macrow"><label>Mac tracking speed <input id="speed" size="7" placeholder="keep"></label><br>
@@ -61,11 +62,10 @@
 <script>
 const SVC = 'e7d4b0a0-5f1e-4c3a-9b6d-0b1e5e7a5e01';
 const CHR = 'e7d4b0a0-5f1e-4c3a-9b6d-0b1e5e7a5e02';
-const NAMES = { 1: 'Edge KM A', 2: 'Edge KM B' };     // the switch's Bluetooth name for each PC
 const OS_NAMES = { linux: 'Linux', mac: 'macOS', win: 'Windows' };
 const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search);
-const pc = q.get('pc') === '1' || q.get('pc') === '2' ? +q.get('pc') : 0;
+let pc = q.get('pc') === '2' ? 2 : 1;
 
 // What this browser is
 const ua = navigator.userAgent;
@@ -81,12 +81,14 @@ $('other').value = q.get('other') === 'left' ? 'left' : 'right';
 let desk = { w: screen.width, h: screen.height, n: 1 };
 
 function show() {
-  $('who').textContent = pc ? `PC ${pc}` : 'chosen when you connect';
+  $('who').textContent = `PC ${pc}`;
   $('osname').textContent = OS_NAMES[$('os').value];
   $('desk').textContent = `${desk.w} × ${desk.h}` + (desk.n > 1 ? ` (${desk.n} screens)` : '');
   $('side').textContent = `to the ${$('other').value}`;
   $('macrow').classList.toggle('hide', $('os').value !== 'mac');
 }
+$('pcsel').value = pc;
+$('pcsel').onchange = () => { pc = +$('pcsel').value; show(); };
 $('os').onchange = $('other').onchange = show;
 show();
 
@@ -97,12 +99,8 @@ function copyButton(text) {
   return b;
 }
 
-// Mac and Windows: through the keyboard link the PC already has (WebHID). macOS refuses Chrome a
-// second Bluetooth connection to a device it holds as a keyboard. Linux: Web Bluetooth, since its
-// HID devices need extra permissions for Chrome.
-const useHid = !!navigator.hid && !isLinux;
 
-if (!useHid && !navigator.bluetooth) {
+if (!navigator.bluetooth) {
   const u = $('unsupported');
   u.classList.remove('hide');
   $('ready').classList.add('hide');
@@ -140,43 +138,19 @@ if (navigator.permissions) navigator.permissions.query({ name: 'window-managemen
 $('go').onclick = async () => {
   $('go').disabled = true;
   try {
-    // The device list first: Chrome opens it only right after a click.
-    status('Pick <b>' + (pc ? NAMES[pc] : 'Edge KM') + '</b> in the list Chrome shows.');
-    let send, done, who = pc ? `PC ${pc}` : 'This PC';
-    if (useHid) {
-      // the switch's setup channel: vendor page 0xFF00, usage 1, one 32-byte output report
-      const devs = await navigator.hid.requestDevice({ filters: [{ usagePage: 0xFF00, usage: 1 }] });
-      const dev = devs.find(d => /edge km/i.test(d.productName)) || devs[0];
-      if (!dev) throw new DOMException('', 'NotFoundError');
-      if (!dev.opened) await dev.open();
-      // a feature report first (the Mac sent nothing for an output report), the output report if refused
-      let feature = true;
-      send = async l => {
-        const b = new Uint8Array(32); b.set(new TextEncoder().encode(l).slice(0, 32));
-        if (feature) {
-          try {
-            await dev.sendFeatureReport(0, b);
-            // read it back from the switch: proves it got there
-            const back = new Uint8Array((await dev.receiveFeatureReport(0)).buffer).slice(-32);
-            if (back.every((x, k) => x === b[k])) return;
-            throw new Error('the switch did not get "' + l + '"');
-          } catch (e) { if (/did not get/.test(e.message)) throw e; feature = false; }
-        }
-        return dev.sendReport(0, b);
-      };
-      done = () => dev.close();
-    } else {
-      const filters = pc ? [{ name: NAMES[pc] }] : [{ namePrefix: 'Edge KM' }];
-      const dev = await navigator.bluetooth.requestDevice({ filters, optionalServices: [SVC] });
-      const chr = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
-      who = new TextDecoder().decode(await chr.readValue());      // "PC 1" / "PC 2"
-      send = l => chr.writeValueWithResponse(new TextEncoder().encode(l));
-      done = () => dev.gatt.disconnect();
-    }
+    // The device list first: Chrome opens it only right after a click. "Edge KM setup" is a separate
+    // device the switch shows for 3 minutes after Right Ctrl + S: macOS won't let Chrome connect to the
+    // switch's keyboard itself.
+    status('Pick <b>Edge KM setup</b> in the list Chrome shows.');
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'Edge KM setup' }], optionalServices: [SVC] });
+    const chr = await (await (await dev.gatt.connect()).getPrimaryService(SVC)).getCharacteristic(CHR);
+    const send = l => chr.writeValueWithResponse(new TextEncoder().encode(l));
+    const done = () => dev.gatt.disconnect();
+    const who = `PC ${pc}`;
     status('Reading the screens… allow <b>“Manage windows on all your displays”</b> if Chrome asks.');
     await readScreens();
     status('Sending…');
-    const lines = [`os ${$('os').value}`];
+    const lines = [`pc ${pc}`, `os ${$('os').value}`];
     const sp = parseFloat($('speed').value);
     if ($('os').value === 'mac' && !isNaN(sp)) lines.push(`speed ${sp}`);
     lines.push(`screen ${desk.w}x${desk.h}`, `other ${$('other').value}`);
@@ -185,7 +159,7 @@ $('go').onclick = async () => {
     $('who').textContent = who;
     status(`Done. ${who} is set up; you can close this page.`, 'ok');
   } catch (e) {
-    if (e.name === 'NotFoundError') status('No device picked. Press <b>Set up</b> to try again.');
+    if (e.name === 'NotFoundError') status('No device picked. If <b>Edge KM setup</b> wasn\'t in the list, press <b>Right Ctrl + S</b> on this PC first, then <b>Set up</b> within 3 minutes.');
     else status(`That didn't work: ${e.message}. Press <b>Set up</b> to try again.`, 'bad');
   } finally {
     $('go').disabled = false;
