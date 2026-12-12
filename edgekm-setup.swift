@@ -85,7 +85,8 @@ final class Setup: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         print("The switch says this Mac is \(who).")
         let s = desktop()
         print("Whole desktop: \(s.w) x \(s.h) (\(s.n) screens)")
-        lines = ["os mac", "screen \(s.w)x\(s.h)", "other \(side)"]
+        // macOS puts an absolute pointer on the main display only: with more screens, a relative one
+        lines = ["os mac", "screen \(s.w)x\(s.h)", "other \(side)", s.n > 1 ? "pointer rel" : "pointer abs"]
         sendNext()
     }
 
