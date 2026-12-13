@@ -30,6 +30,8 @@ final class MenuController: NSObject {
     /// The lines last handed to the switch on this connection (nil: none yet).
     private var lastSent: [String]?
     private var debounce: DispatchWorkItem?
+    private let version = helperVersion(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+    private var helloTimer: Timer?
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -53,6 +55,11 @@ final class MenuController: NSObject {
         updateMenu()
         sendScreens(force: false)  // kept by the link until the switch is found
         link.start()
+        // Say hello every 30 s while connected: a switch whose ESP32 restarted (the Bluetooth link to
+        // this Mac stays up) learns again that the helper runs here, and forgets it 75 s after a quit.
+        helloTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            self?.sayHello()
+        }
     }
 
     // MARK: menu
@@ -153,6 +160,12 @@ final class MenuController: NSObject {
         }
     }
 
+    private func sayHello() {
+        if case .connected = link.state {
+            link.hello("helper \(version)")
+        }
+    }
+
     /// Docking fires several notifications within a second: send once, 1 s after the last.
     @objc private func screensChanged(_ notification: Notification) {
         debounce?.cancel()
@@ -171,7 +184,6 @@ final class MenuController: NSObject {
     }
 
     private func sendScreens(force: Bool) {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         let lines = setupLines(screens: currentScreens(), side: defaults.string(forKey: "otherSide"), version: version)
         if !force, let last = lastSent, last == lines {
             updateMenu()

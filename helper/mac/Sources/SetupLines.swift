@@ -20,6 +20,13 @@ func desktopSize(_ screens: [ScreenFrame]) -> (w: Int, h: Int) {
     return (Int((maxX - minX).rounded()), Int((maxY - minY).rounded()))
 }
 
+/// The helper's version for the `helper` line: "dev" for a bare binary without one, so the switch
+/// still knows the helper runs.
+func helperVersion(_ bundleVersion: String?) -> String {
+    guard let v = bundleVersion, !v.isEmpty else { return "dev" }
+    return v
+}
+
 /// The setup lines, in order: `helper <version>` (with a version: tells the switch the helper runs here,
 /// so Right Ctrl + S doesn't type the install command again), `os mac`, `screen WxH`, `pointer rel|abs`,
 /// then `other left|right` when the user picked a side. macOS puts an absolute pointer on the main

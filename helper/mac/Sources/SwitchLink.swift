@@ -73,6 +73,14 @@ final class SwitchLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         flush()
     }
 
+    /// Adds one line after any unsent ones (unless it is already waiting): the periodic hello, which
+    /// must not replace unsent setup lines.
+    func hello(_ line: String) {
+        if inFlight == line || pending.contains(line) { return }
+        pending.append(line)
+        flush()
+    }
+
     // MARK: finding the switch
 
     private func apply(_ s: CBManagerState) {
